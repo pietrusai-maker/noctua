@@ -16,9 +16,9 @@
 <script>
   // Link /exec del deployment «App» (non quello del ponte).
   var APP_URL = 'https://script.google.com/macros/s/AKfycbxI94tc-mGXUMVLNDIOatcfVpNu5-QR1wuRW_cfMPNz-YSEKsLFOWt_B76KerCmXJAhRQ/exec';
-  var daIcona = location.search.indexOf('app=1') >= 0 ||
-                window.matchMedia('(display-mode: standalone)').matches ||
-                window.navigator.standalone === true;
+  // Si va all'app solo se aperta dall'icona installata (start_url con ?app=1; su iPhone anche «standalone»).
+  // Aperta dal browser, la pagina resta qui così Chrome può proporre l'installazione.
+  var daIcona = location.search.indexOf('app=1') >= 0 || window.navigator.standalone === true;
   if (daIcona && APP_URL.indexOf('https://script.google.com/') === 0) location.replace(APP_URL);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

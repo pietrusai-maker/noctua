@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#F5EFE4">
+<title>Noctua · prova dello scanner</title>
+<link rel="icon" href="favicon-occhi-64.png">
+<style>
+  /* PAGINA DI PROVA (26 dic 2026): si può cancellare dopo la prova. Non scrive niente nel catalogo.
+     È casa.html con in più uno scanner dal vivo che vive in QUESTA pagina, fuori dalla cornice di Google
+     (dentro le app Apps Script la fotocamera dal vivo è bloccata da Google). L'app non è stata toccata.
+     Risponde a tre domande: 1) da qui la fotocamera dal vivo si apre? 2) quanto è svelta e sicura la lettura
+     dei codici in fila? 3) il segnale «pronta» che l'app manda alla pagina che la ospita arriva?
+     Con «?solo-scanner» in fondo all'indirizzo si prova lo scanner senza aprire l'app. */
+  html, body { margin: 0; height: 100%; background: #F5EFE4; overscroll-behavior: none;
+    font: 16px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #2B2420; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  button { font: inherit; color: inherit; }
+  #apri { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 5;
+    border: 0; border-radius: 999px; padding: 10px 18px; background: rgba(43,36,32,.92); color: #F5EFE4; font-weight: 600;
+    box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+  #velo { position: fixed; inset: 0; z-index: 10; background: #F5EFE4; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  #velo[hidden] { display: none; }
+  .testa { padding: 10px 14px 8px; }
+  .testa b { font-size: 17px; }
+  .testa small { display: block; color: #6B5F57; }
+  #lettore { position: relative; background: #111; height: 34vh; min-height: 190px; overflow: hidden; flex: none; }
+  #lettore video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #mirino { position: absolute; left: 8%; right: 8%; top: 28%; bottom: 28%; border: 2px solid rgba(255,255,255,.85); border-radius: 10px;
+    box-shadow: 0 0 0 100vmax rgba(0,0,0,.28); pointer-events: none; z-index: 2; }
+  #lampo { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; padding: 7px 12px; text-align: center; font-weight: 600; color: #fff;
+    background: rgba(46,125,50,.92); opacity: 0; transition: opacity .15s; }
+  #lampo.su { opacity: 1; } #lampo.gia { background: rgba(160,100,20,.94); }
+  .conto { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 4px; }
+  .conto b { font-size: 30px; font-variant-numeric: tabular-nums; }
+  .conto span { color: #6B5F57; }
+  #stato { padding: 0 14px 6px; color: #6B5F57; font-size: 14px; }
+  #stato .si { color: #2E7D32; font-weight: 600; } #stato .no { color: #A8443A; font-weight: 600; }
+  #elenco { flex: 1; overflow: auto; margin: 0; padding: 0 14px; list-style: none; border-top: 1px solid #E2D8C8; }
+  #elenco li { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid #E2D8C8; font-variant-numeric: tabular-nums; }
+  #elenco li i { font-style: normal; color: #6B5F57; min-width: 2.2em; text-align: right; }
+  #elenco li em { font-style: normal; color: #6B5F57; margin-left: auto; }
+  #elenco .vuoto { color: #6B5F57; border: 0; padding-top: 14px; }
+  #esito { display: none; margin: 8px 14px 0; width: calc(100% - 28px); box-sizing: border-box; height: 30vh; font: 13px/1.35 ui-monospace, Menlo, monospace;
+    border: 1px solid #C9BDA9; border-radius: 8px; padding: 8px; background: #fff; }
+  .tasti { display: flex; gap: 8px; padding: 10px 14px 12px; flex: none; }
+  .tasti button { flex: 1; border: 1px solid #C9BDA9; background: #fff; border-radius: 10px; padding: 11px 6px; font-weight: 600; }
+  .tasti button.pieno { background: #2B2420; color: #F5EFE4; border-color: #2B2420; }
+  .tasti button[hidden] { display: none; }
+</style>
+</head>
+<body>
+<iframe id="app" title="Noctua" allow="camera; clipboard-write" data-src="https://script.google.com/macros/s/AKfycbxI94tc-mGXUMVLNDIOatcfVpNu5-QR1wuRW_cfMPNz-YSEKsLFOWt_B76KerCmXJAhRQ/exec"></iframe>
+<button id="apri" type="button">Prova scanner</button>
+<div id="velo" hidden>
+  <div class="testa"><b>Prova dello scanner</b><small>Passa i codici a barre davanti alla fotocamera, uno dopo l’altro. Non scrive niente nel catalogo.</small></div>
+  <div id="lettore"><div id="mirino"></div><div id="lampo"></div></div>
+  <div class="conto"><b id="quanti">0</b><span id="ultimo">codici letti</span></div>
+  <div id="stato"></div>
+  <ul id="elenco"></ul>
+  <textarea id="esito" readonly></textarea>
+  <div class="tasti">
+    <button id="luce" type="button" hidden>Luce</button>
+    <button id="copia" type="button">Copia il risultato</button>
+    <button id="chiudi" type="button" class="pieno">Chiudi</button>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var LIBRERIA = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'; // la stessa che usa l'app
+  var PAUSA_STESSO = 2500; // ms: lo stesso codice rimasto sotto l'occhio non conta due volte
+  var soloScanner = /[?&]solo-scanner\b/.test(location.search);
+  var st = nuovoStato();
+  var segnali = []; // messaggi arrivati dall'app ospitata
+  var audio = null;
+
+  function nuovoStato() {
+    return { acceso: false, flusso: null, traccia: null, video: null, h5: null, timer: 0, motore: '', camera: '', errore: '',
+      codici: [], scartati: 0, scarto: '', scartoT: 0, ripetuti: 0, ultimo: '', ultimoT: 0, primoT: 0, luceC: false, luceSu: false };
+  }
+
+  /* 1. L'app, come in casa.html. */
+  if (soloScanner) $('app').remove(); else $('app').src = $('app').getAttribute('data-src');
+
+  /* 2. Il segnale dell'app: App.html manda {noctua:'pronta'} alla pagina più esterna quando ha finito di caricarsi. */
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (d && typeof d === 'object' && d.noctua) { segnali.push({ tipo: String(d.noctua).slice(0, 30), origine: e.origin, t: Date.now() }); disegna(); }
+  });
+
+  /* 3. Lo scanner. */
+  function valido(c) { // cifra di controllo di EAN-13, EAN-8 e UPC-A
+    if (!/^(\d{8}|\d{12,13})$/.test(c)) return false;
+    var s = 0, n = c.length;
+    for (var i = 0; i < n - 1; i++) s += ((n - 1 - i) % 2 ? 3 : 1) * (c.charCodeAt(i) - 48);
+    return (10 - s % 10) % 10 === c.charCodeAt(n - 1) - 48;
+  }
+  function suona() {
+    try {
+      if (!audio) return;
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; g.gain.value = 0.12; o.connect(g); g.connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + 0.07);
+    } catch (e) {}
+  }
+  function lampo(testo, gia) {
+    var l = $('lampo'); l.textContent = testo; l.className = 'su' + (gia ? ' gia' : '');
+    clearTimeout(lampo.t); lampo.t = setTimeout(function () { l.className = ''; }, 900);
+  }
+  function letto(grezzo) {
+    if (!st.acceso) return;
+    var c = String(grezzo || '').replace(/\D/g, ''), ora = Date.now();
+    if (!valido(c)) { // la stessa lettura sbagliata rimasta sotto l'occhio conta una volta sola
+      if (c !== st.scarto || ora - st.scartoT > PAUSA_STESSO) st.scartati++;
+      st.scarto = c; st.scartoT = ora; disegna(); return;
+    }
+    if (c === st.ultimo && ora - st.ultimoT < PAUSA_STESSO) { st.ultimoT = ora; return; }
+    st.ultimo = c; st.ultimoT = ora;
+    for (var i = 0; i < st.codici.length; i++) if (st.codici[i].c === c) {
+      st.codici[i].volte++; st.ripetuti++; lampo('Già letto · ' + c, true); disegna(); return;
+    }
+    if (!st.codici.length) st.primoT = ora;
+    st.codici.push({ c: c, t: ora, volte: 1 });
+    suona(); if (navigator.vibrate) navigator.vibrate(60);
+    lampo(c, false); disegna();
+  }
+  function conNativo(video) {
+    var det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] }), occupato = false;
+    st.motore = 'lettore del telefono (BarcodeDetector)';
+    (function passo() {
+      if (!st.acceso) return;
+      if (!occupato && video.readyState >= 2) {
+        occupato = true;
+        det.detect(video).then(function (r) { for (var i = 0; i < r.length; i++) letto(r[i].rawValue); },
+          function (e) { st.errore = 'lettura: ' + String(e && e.message || e).slice(0, 80); })
+          .then(function () { occupato = false; });
+      }
+      st.timer = setTimeout(passo, 90);
+    })();
+  }
+  function nativoAdatto() {
+    if (!('BarcodeDetector' in window) || !BarcodeDetector.getSupportedFormats) return Promise.resolve(false);
+    return BarcodeDetector.getSupportedFormats().then(function (f) { return f.indexOf('ean_13') >= 0; }, function () { return false; });
+  }
+  function caricaLibreria() {
+    if (window.Html5Qrcode) return Promise.resolve();
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script'); s.src = LIBRERIA;
+      s.onload = function () { if (window.Html5Qrcode) ok(); else no(new Error('libreria non caricata')); };
+      s.onerror = function () { no(new Error('libreria non scaricata')); };
+      document.head.appendChild(s);
+    });
+  }
+  function conLibreria() {
+    st.motore = 'libreria html5-qrcode';
+    return caricaLibreria().then(function () {
+      var F = Html5QrcodeSupportedFormats, box = document.createElement('div');
+      box.id = 'h5'; box.style.cssText = 'width:100%;height:100%'; $('lettore').insertBefore(box, $('mirino'));
+      st.h5 = new Html5Qrcode('h5', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false });
+      return st.h5.start({ facingMode: 'environment' }, { fps: 10 }, letto, function () {});
+    }).then(function () {
+      var v = $('lettore').querySelector('video');
+      try { var imp = st.h5.getRunningTrackSettings(); st.camera = (imp.width || '?') + '×' + (imp.height || '?'); } catch (e) {}
+      if (v) st.video = v;
+    });
+  }
+  function conFlusso() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('questo browser non offre la fotocamera alle pagine'));
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+      .then(function (flusso) {
+        if (!st.acceso) { flusso.getTracks().forEach(function (t) { t.stop(); }); return; }
+        var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.autoplay = true;
+        $('lettore').insertBefore(v, $('mirino'));
+        st.flusso = flusso; st.video = v; st.traccia = flusso.getVideoTracks()[0];
+        v.srcObject = flusso;
+        var imp = st.traccia.getSettings ? st.traccia.getSettings() : {};
+        st.camera = (st.traccia.label || 'fotocamera') + ' · ' + (imp.width || '?') + '×' + (imp.height || '?');
+        try {
+          var cap = st.traccia.getCapabilities ? st.traccia.getCapabilities() : {};
+          st.luceC = !!cap.torch; $('luce').hidden = !st.luceC;
+          if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) st.traccia.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+        } catch (e) {}
+        var p = v.play(); if (p && p.catch) p.catch(function () {});
+        conNativo(v);
+      });
+  }
+  function avvia() {
+    if (st.acceso) return;
+    var vecchi = st.codici.length ? st : null;
+    st = nuovoStato(); st.acceso = true;
+    if (vecchi) { st.codici = vecchi.codici; st.scartati = vecchi.scartati; st.ripetuti = vecchi.ripetuti; st.primoT = vecchi.primoT; }
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) {}
+    $('esito').style.display = 'none'; $('elenco').style.display = ''; $('luce').hidden = true;
+    $('velo').hidden = false; disegna();
+    nativoAdatto().then(function (si) { return si ? conFlusso() : conLibreria(); }).catch(function (e) {
+      st.errore = String(e && (e.name ? e.name + ': ' : '') + (e && e.message || e)).slice(0, 160);
+      disegna();
+    }).then(disegna);
+  }
+  function ferma() {
+    st.acceso = false; clearTimeout(st.timer);
+    if (st.flusso) st.flusso.getTracks().forEach(function (t) { t.stop(); });
+    if (st.h5) {
+      var h = st.h5, via = function () { try { h.clear(); } catch (e) {} var b = $('h5'); if (b) b.remove(); };
+      try { h.stop().then(via, via); } catch (e) { via(); }
+    }
+    else if (st.video) st.video.remove();
+    st.flusso = null; st.h5 = null; st.video = null; st.traccia = null;
+  }
+  function luce() {
+    if (!st.traccia || !st.luceC) return;
+    st.luceSu = !st.luceSu;
+    st.traccia.applyConstraints({ advanced: [{ torch: st.luceSu }] }).catch(function () { st.luceSu = false; });
+    $('luce').textContent = st.luceSu ? 'Luce accesa' : 'Luce';
+  }
+
+  /* 4. Che cosa si vede e il riassunto da copiare. */
+  function sec(ms) { return (ms / 1000).toFixed(1).replace('.', ',') + ' s'; }
+  function intervalli() { var r = []; for (var i = 1; i < st.codici.length; i++) r.push(st.codici[i].t - st.codici[i - 1].t); return r; }
+  function mediana(a) { if (!a.length) return 0; var b = a.slice().sort(function (x, y) { return x - y; }), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
+  function fraseSegnale() {
+    if (soloScanner) return 'non provato (pagina aperta senza l’app)';
+    if (!segnali.length) return 'NON arrivato';
+    var s = segnali[segnali.length - 1];
+    return 'arrivato («' + s.tipo + '» da ' + s.origine + ')';
+  }
+  function disegna() {
+    var n = st.codici.length, ul = $('elenco');
+    $('quanti').textContent = n;
+    $('ultimo').textContent = n ? (n === 1 ? 'codice letto' : 'codici letti') + (st.ripetuti ? ' · ' + st.ripetuti + (st.ripetuti === 1 ? ' riletto' : ' riletti') : '') : 'codici letti';
+    var cam = st.errore ? '<span class="no">Fotocamera non aperta: ' + st.errore.replace(/[<&]/g, ' ') + '</span>'
+      : (st.video ? '<span class="si">Fotocamera aperta</span> · ' + st.motore : (st.acceso ? 'Apro la fotocamera…' : 'Fotocamera ferma'));
+    var seg = soloScanner ? '' : '<br>Segnale dell’app: <span class="' + (segnali.length ? 'si">arrivato' : 'no">non ancora arrivato') + '</span>';
+    $('stato').innerHTML = cam + seg;
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    if (!n) { var v = document.createElement('li'); v.className = 'vuoto'; v.textContent = 'Ancora nessun codice.'; ul.appendChild(v); return; }
+    for (var i = n - 1; i >= 0; i--) {
+      var li = document.createElement('li'), a = document.createElement('i'), b = document.createElement('span'), c = document.createElement('em');
+      a.textContent = i + 1; b.textContent = st.codici[i].c + (st.codici[i].volte > 1 ? '  ×' + st.codici[i].volte : '');
+      c.textContent = i ? '+' + sec(st.codici[i].t - st.codici[i - 1].t) : 'primo';
+      li.appendChild(a); li.appendChild(b); li.appendChild(c); ul.appendChild(li);
+    }
+  }
+  function riassunto() {
+    var n = st.codici.length, iv = intervalli(), d = new Date();
+    var due = function (x) { return (x < 10 ? '0' : '') + x; };
+    return ['Prova dello scanner di Noctua · ' + due(d.getDate()) + '/' + due(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + due(d.getHours()) + ':' + due(d.getMinutes()),
+      'Fotocamera dal vivo: ' + (st.errore ? 'NON aperta (' + st.errore + ')' : (st.camera || st.video) ? 'aperta (' + (st.camera || 'senza dettagli') + ')' : 'non provata'),
+      'Motore di lettura: ' + (st.motore || 'nessuno'),
+      'Segnale dell’app alla pagina: ' + fraseSegnale(),
+      'Codici letti: ' + n + (n > 1 ? ' in ' + sec(st.codici[n - 1].t - st.primoT) + ' · fra un codice e l’altro, valore di mezzo ' + sec(mediana(iv)) + ', minimo ' + sec(Math.min.apply(null, iv)) : ''),
+      'Riletti apposta: ' + st.ripetuti + ' · letture scartate (cifra di controllo sbagliata): ' + st.scartati,
+      'Luce: ' + (st.luceC ? 'disponibile' : 'non disponibile'),
+      'Aperta come: ' + ((window.matchMedia && matchMedia('(display-mode: standalone)').matches) ? 'app installata' : 'pagina del browser'),
+      'Telefono: ' + navigator.userAgent,
+      'Codici: ' + st.codici.map(function (x) { return x.c + (x.volte > 1 ? ' ×' + x.volte : ''); }).join(', ')].join('\n');
+  }
+  function copia() {
+    var t = riassunto(), box = $('esito');
+    ferma(); disegna();
+    box.value = t; box.style.display = 'block'; $('elenco').style.display = 'none';
+    var fatto = function () { $('copia').textContent = 'Copiato ✓'; setTimeout(function () { $('copia').textContent = 'Copia il risultato'; }, 2500); };
+    var aMano = function () { box.focus(); box.select(); try { if (document.execCommand('copy')) fatto(); } catch (e) {} };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(fatto, aMano); else aMano();
+  }
+  $('apri').addEventListener('click', avvia);
+  $('chiudi').addEventListener('click', function () { ferma(); $('velo').hidden = true; });
+  $('copia').addEventListener('click', copia);
+  $('luce').addEventListener('click', luce);
+  window.__prova = { valido: valido, stato: function () { return st; }, riassunto: riassunto, letto: letto, segnali: segnali };
+})();
+</script>
+</body>
+</html>

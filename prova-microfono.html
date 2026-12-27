@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Noctua · prova del microfono</title>
+<style>body{margin:0;padding:20px 18px;background:#F5EFE4;color:#231E1A;font:18px/1.45 system-ui,sans-serif}h1{font:500 28px Georgia,serif;margin:0 0 8px}iframe{width:100%;height:104px;border:0;display:block}
+#stato{font:500 23px Georgia,serif;margin:14px 0 6px}#testo{min-height:84px;background:#FFFDF8;border:1px solid #D8CDBD;border-radius:14px;padding:14px;font-size:20px}
+button{width:100%;margin-top:12px;padding:15px;border-radius:14px;font:600 17px system-ui;border:1px solid #D8CDBD;background:#FFFDF8;color:#231E1A}pre{white-space:pre-wrap;font-size:14px;color:#6B625A}</style></head><body>
+<h1>Prova del microfono</h1>
+<p>Tocca il tasto rosso, permetti il microfono e di’: «Inserisci Corrado Augias, I segreti del Vaticano, e collocalo in Salotto L1».</p>
+<iframe id="app" title="Finta Noctua" sandbox="allow-scripts" srcdoc="<body style='margin:0'><button style='width:100%;height:92px;border:0;border-radius:16px;background:#7E2A26;color:#fff;font:600 21px system-ui' onclick='parent.postMessage(&quot;ascolta&quot;,&quot;*&quot;)'>Chiedi a Noctua</button>"></iframe>
+<div id="stato">Pronta</div><div id="testo"></div>
+<button id="fine">Ho finito</button><button id="diretto">Se il tasto rosso non va, prova questo</button><button id="copia">Copia l’esito</button>
+<pre id="esito"></pre>
+<script>
+var SR = window.SpeechRecognition || window.webkitSpeechRecognition, r = null, righe = [], t0 = 0;
+function $(i) { return document.getElementById(i); }
+function nota(s) { righe.push((t0 ? ((Date.now() - t0) / 1000).toFixed(1) + ' s  ' : '') + s); $('esito').textContent = righe.join('\n'); }
+var ERR = { 'not-allowed': 'Il microfono non è permesso', 'service-not-allowed': 'Il telefono non permette il riconoscimento vocale', 'no-speech': 'Non ho sentito niente', 'network': 'Manca la rete', 'audio-capture': 'Microfono non trovato' };
+function ascolta(da) {
+  if (r) return;
+  t0 = Date.now(); nota('--- tocco: ' + da);
+  if (!SR) { $('stato').textContent = 'Questo browser non sa ascoltare'; nota('riconoscimento assente'); return; }
+  var x = r = new SR(), errore = false; x.lang = 'it-IT'; x.interimResults = true; x.continuous = false;
+  $('testo').textContent = ''; $('stato').textContent = 'Un attimo…';
+  x.onstart = function () { $('stato').textContent = 'Ti ascolto…'; nota('in ascolto'); };
+  x.onresult = function (e) { var s = ''; for (var i = 0; i < e.results.length; i++) s += e.results[i][0].transcript; $('testo').textContent = s; if (e.results[e.results.length - 1].isFinal) nota('capito: ' + s); };
+  x.onerror = function (e) { errore = true; $('stato').textContent = ERR[e.error] || 'Errore: ' + e.error; nota('errore: ' + e.error); };
+  x.onend = function () { r = null; nota('fine'); if (!errore) $('stato').textContent = $('testo').textContent ? 'Ho capito questo:' : 'Non ho sentito niente'; };
+  try { x.start(); } catch (e) { r = null; $('stato').textContent = 'Non parte'; nota('eccezione: ' + e.message); }
+}
+addEventListener('message', function (e) { if (e.source === $('app').contentWindow && e.data === 'ascolta') ascolta('dentro la cornice'); });
+$('diretto').onclick = function () { ascolta('nella pagina'); };
+$('fine').onclick = function () { if (r) r.stop(); };
+$('copia').onclick = function () { var b = this; navigator.clipboard.writeText($('esito').textContent).then(function () { b.textContent = 'Copiato'; }, function () { b.textContent = 'Copia non riuscita: fai una schermata'; }); };
+nota('riconoscimento vocale: ' + (SR ? 'c’è' : 'manca') + ' · app installata: ' + (matchMedia('(display-mode: standalone)').matches ? 'sì' : 'no'));
+nota(navigator.userAgent);
+</script></body></html>

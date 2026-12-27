@@ -73,10 +73,12 @@
       // l'app si è (ri)caricata: uno scanner rimasto aperto da prima si chiude
       if (app && (e.source !== app || d.s !== appSessione)) { voluto = { aperto: false, visibile: false, pausa: false }; applica(); }
       app = e.source; appOrigine = e.origin; appSessione = d.s;
-      manda({ noctua: 'casa', scanner: possibile(), v: 1 });
+      zitta();   // un ascolto rimasto aperto da prima non ha più a chi parlare
+      manda({ noctua: 'casa', scanner: possibile(), voce: !!SR, v: 1 });
       return;
     }
     if (e.source !== app) return;
+    if (d.noctua === 'ascolta') { if (d.che === 'inizia') ascolta(d.n); else if (d.che === 'fine') finito(d.n); else zitta(); return; }
     if (d.noctua === 'scanner') {
       voluto = { aperto: !!d.aperto, visibile: !!d.visibile, pausa: !!d.pausa, x: +d.x || 0, y: +d.y || 0, w: +d.w || 0, alto: +d.alto || 0, W: +d.W || 0, H: +d.H || 0 };
       if (d.riprova) st.errore = '';
@@ -84,6 +86,44 @@
       applica();
     }
   });
+
+  /* L'ascolto della voce per «Chiedi a Noctua» (punto 125, 27 dic 2026). Dentro le app di Google il microfono è bloccato,
+     come la fotocamera: il riconoscimento vocale del telefono parte da qui. L'app dice «inizia», «fine» o «annulla» col
+     numero dell'ascolto; questa pagina risponde con lo stato («attesa», «ascolto», «testo», «fine», «errore») e le parole
+     capite. Qui non si disegna niente e non si conserva niente: le parole vanno solo all'app. */
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, voce = null;
+  var VOCE_ERRORI = { 'not-allowed': 'Il microfono non è permesso: consentilo nelle impostazioni del browser per questo sito, oppure usa il microfono della tastiera.',
+    'service-not-allowed': 'Questo telefono non permette il riconoscimento vocale: usa il microfono della tastiera.',
+    'audio-capture': 'Non trovo un microfono: puoi scrivere, o usare il microfono della tastiera.',
+    'network': 'Per ascoltare serve la rete, e adesso non risponde: puoi scrivere.',
+    'language-not-supported': 'Questo telefono non riconosce l’italiano parlato: usa il microfono della tastiera.' };
+  function dicoVoce(v, stato, testo) { if (voce === v) manda({ noctua: 'voce', n: v.n, stato: stato, testo: testo || '' }); }
+  function ascolta(n) {
+    zitta();
+    var v = voce = { n: n, testo: '', errore: '', r: null };
+    if (!SR) { dicoVoce(v, 'errore', 'Questo browser non sa ascoltare: usa il microfono della tastiera.'); voce = null; return; }
+    var r = v.r = new SR();
+    r.lang = 'it-IT'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+    r.onstart = function () { dicoVoce(v, 'ascolto', v.testo); };
+    r.onresult = function (e) {
+      var t = '';
+      for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+      v.testo = t.replace(/\s+/g, ' ').trim();
+      dicoVoce(v, 'testo', v.testo);
+    };
+    r.onerror = function (e) { if (e.error !== 'no-speech' && e.error !== 'aborted') v.errore = VOCE_ERRORI[e.error] || 'Non riesco ad ascoltare (' + String(e.error).slice(0, 40) + '): puoi scrivere.'; };
+    r.onend = function () {
+      if (voce !== v) return;
+      // se qualche parola è arrivata vale quella, anche dopo un errore a metà
+      if (v.testo || !v.errore) dicoVoce(v, 'fine', v.testo); else dicoVoce(v, 'errore', v.errore);
+      voce = null;
+    };
+    dicoVoce(v, 'attesa', '');   // subito: il telefono può fermarsi a chiedere il permesso
+    try { r.start(); } catch (e) { dicoVoce(v, 'errore', 'Non riesco ad ascoltare: puoi scrivere, o usare il microfono della tastiera.'); voce = null; }
+  }
+  function finito(n) { if (voce && voce.n === n && voce.r) { try { voce.r.stop(); } catch (e) {} } }
+  /** Smette senza dire niente all'app. */
+  function zitta() { var v = voce; voce = null; if (v && v.r) { try { v.r.abort(); } catch (e) {} } }
 
   /* Il riquadro: aperto, in vista, dove. Le misure arrivano in punti dello schermo dell'app e si riportano a questa pagina. */
   function applica() {
@@ -238,10 +278,11 @@
   $('sc-luce').addEventListener('click', luce);
   // pagina in secondo piano: la fotocamera si spegne; quando torna in vista si riaccende
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') { if (st.acceso || st.avvio) { giro++; spegni(); } }
+    if (document.visibilityState === 'hidden') { if (st.acceso || st.avvio) { giro++; spegni(); } if (voce) finito(voce.n); }
     else if (voluto.aperto) applica();
   });
   window.addEventListener('resize', function () { if (voluto.aperto) applica(); });
+  if (PROVA) window.__voce = function () { return voce; };
   if (PROVA) window.__scanner = { letto: letto, stato: function () { return st; }, voluto: function () { return voluto; }, valido: valido };
 })();
 </script>

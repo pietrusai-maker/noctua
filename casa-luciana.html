@@ -15,10 +15,235 @@
      Se l'accesso a Google è bloccato, nella pagina compare l'errore 401 di Google. */
   html, body { margin: 0; height: 100%; background: #F5EFE4; overscroll-behavior: none; } /* niente ricaricamento trascinando: lo gestisce Noctua */
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  /* Lo scanner dal vivo (punto 114, 27 dic 2026). Dentro le app di Google la fotocamera dal vivo è bloccata: vive qui,
+     in un riquadro sopra la cornice, nel posto che l'app lascia libero in cima alla sua pagina «Scanner».
+     L'app dice quando aprirlo, dove e quanto è alto; questa pagina le manda i codici letti. Niente altro passa di qui. */
+  #scanner { position: fixed; z-index: 10; left: 0; top: 0; width: 100%; height: 300px; display: none; overflow: hidden;
+    background: #1c1a18; border-radius: 16px 16px 0 0; font: 15px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
+  #scanner.su { display: block; }
+  #sc-video, #sc-video > div { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #sc-video video { width: 100% !important; height: 100% !important; object-fit: cover; display: block; }
+  #sc-mirino { position: absolute; left: 9%; right: 9%; top: 50%; height: 40%; max-height: 150px; transform: translateY(-46%);
+    border: 2.5px solid rgba(255,255,255,.92); border-radius: 14px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.3); pointer-events: none; transition: opacity .2s; }
+  #scanner.pausa #sc-mirino { opacity: .3; }
+  #scanner.senza #sc-mirino { display: none; }
+  #scanner button { position: absolute; top: 12px; z-index: 2; border: 0; border-radius: 999px; min-width: 44px; height: 44px; padding: 0 14px;
+    background: rgba(28,26,24,.72); color: #fff; font: 600 15px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  #sc-chiudi { left: 12px; font-size: 18px !important; }
+  #sc-luce { right: 12px; }
+  #sc-luce.su { background: #F3E2BC; color: #231E1A; }
+  #scanner button[hidden] { display: none; }
+  #sc-msg { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); padding: 0 22px; text-align: center; text-wrap: balance; }
+  #sc-msg:empty { display: none; }
 </style>
 </head>
 <body>
 <iframe id="app" title="Noctua" allow="camera; clipboard-write"
   src="https://script.google.com/macros/s/AKfycbwT4Wyvsj1_visZN33M9QVsubEJpfS87OWql8zguPuB8CyfqwJkGEeGNhgiGmgZz3uc/exec"></iframe>
+<div id="scanner" role="region" aria-label="Fotocamera per i codici a barre">
+  <div id="sc-video"></div><div id="sc-mirino"></div>
+  <button id="sc-chiudi" type="button" aria-label="Chiudi lo scanner">✕</button>
+  <button id="sc-luce" type="button" hidden>Luce</button>
+  <div id="sc-msg" role="status"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var LIBRERIA = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';   // la stessa che usa l'app; serve dove il telefono non legge i codici da solo (iPhone)
+  var PAUSA_STESSO = 2500;   // ms: lo stesso codice rimasto sotto l'occhio non conta due volte
+  var ORIGINE_APP = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;   // le app di Google girano lì
+  var PROVA = location.hostname === 'localhost';   // le prove sul computer: l'app finta sta sulla stessa origine
+  var app = null, appOrigine = '', appSessione;    // la finestra dell'app, presa dal suo messaggio «pronta»
+  var voluto = { aperto: false, visibile: false, pausa: false };
+  var st = nuovoStato(), audio = null, giro = 0;
+
+  function nuovoStato() {
+    return { acceso: false, avvio: false, flusso: null, traccia: null, video: null, h5: null, timer: 0, motore: '', errore: '',
+      ultimo: '', ultimoT: 0, scarto: '', fermo: false, luceC: false, luceSu: false };
+  }
+  function manda(m) { if (app) { try { app.postMessage(m, appOrigine); } catch (e) {} } }
+  function possibile() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object' || typeof d.noctua !== 'string') return;
+    if (!(ORIGINE_APP.test(e.origin) || (PROVA && e.origin === location.origin))) return;
+    if (d.noctua === 'pronta') {
+      // l'app si è (ri)caricata: uno scanner rimasto aperto da prima si chiude
+      if (app && (e.source !== app || d.s !== appSessione)) { voluto = { aperto: false, visibile: false, pausa: false }; applica(); }
+      app = e.source; appOrigine = e.origin; appSessione = d.s;
+      manda({ noctua: 'casa', scanner: possibile(), v: 1 });
+      return;
+    }
+    if (e.source !== app) return;
+    if (d.noctua === 'scanner') {
+      voluto = { aperto: !!d.aperto, visibile: !!d.visibile, pausa: !!d.pausa, x: +d.x || 0, y: +d.y || 0, w: +d.w || 0, alto: +d.alto || 0, W: +d.W || 0, H: +d.H || 0 };
+      if (d.riprova) st.errore = '';
+      if (!voluto.pausa) st.fermo = false;
+      applica();
+    }
+  });
+
+  /* Il riquadro: aperto, in vista, dove. Le misure arrivano in punti dello schermo dell'app e si riportano a questa pagina. */
+  function applica() {
+    var box = $('scanner');
+    if (!voluto.aperto) { ferma(); box.classList.remove('su'); return; }
+    var kx = voluto.W ? window.innerWidth / voluto.W : 1, ky = voluto.H ? window.innerHeight / voluto.H : 1;
+    box.style.left = Math.round(voluto.x * kx) + 'px'; box.style.top = Math.round(voluto.y * ky) + 'px';
+    box.style.width = (voluto.w ? Math.round(voluto.w * kx) + 'px' : '100%');
+    box.style.height = Math.max(150, Math.round((voluto.alto || 300) * ky)) + 'px';
+    box.classList.toggle('su', voluto.visibile);
+    box.classList.toggle('pausa', voluto.pausa);
+    if (!st.acceso && !st.avvio && !st.errore && document.visibilityState !== 'hidden') avvia();
+  }
+  function dico(stato, testo) {
+    $('sc-msg').textContent = stato === 'aperta' ? '' : (testo || '');
+    $('scanner').classList.toggle('senza', stato !== 'aperta');
+    manda({ noctua: 'scanner-stato', stato: stato, testo: testo || '', motore: st.motore });
+  }
+
+  /* I codici. */
+  function valido(c) {   // cifra di controllo di EAN-13, EAN-8 e UPC-A
+    if (!/^(\d{8}|\d{12,13})$/.test(c)) return false;
+    var s = 0, n = c.length;
+    for (var i = 0; i < n - 1; i++) s += ((n - 1 - i) % 2 ? 3 : 1) * (c.charCodeAt(i) - 48);
+    return (10 - s % 10) % 10 === c.charCodeAt(n - 1) - 48;
+  }
+  function suona() {
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; g.gain.value = 0.12; o.connect(g); g.connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + 0.07);
+    } catch (e) {}
+  }
+  function letto(grezzo) {
+    if (!st.acceso) return;
+    var c = String(grezzo || '').replace(/\D/g, ''), ora = Date.now();
+    if (!valido(c)) return;
+    // lo stesso codice ancora sotto l'occhio: non conta di nuovo finché non esce dall'inquadratura per un po'
+    if (c === st.ultimo && ora - st.ultimoT < PAUSA_STESSO) { st.ultimoT = ora; return; }
+    if (voluto.pausa || st.fermo || !voluto.visibile) return;   // l'app sta ancora mostrando il volume di prima
+    st.ultimo = c; st.ultimoT = ora; st.fermo = true;           // fermo finché l'app non dice di proseguire
+    suona(); try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    manda({ noctua: 'codice', codice: c });
+  }
+
+  /* La fotocamera: il lettore del telefono (BarcodeDetector) dove c'è, altrimenti la libreria. */
+  function conNativo(video, mio) {
+    var det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] }), occupato = false;
+    st.motore = 'lettore del telefono';
+    (function passo() {
+      if (!st.acceso || mio !== giro) return;
+      if (!occupato && video.readyState >= 2 && voluto.visibile) {
+        occupato = true;
+        det.detect(video).then(function (r) { for (var i = 0; i < r.length; i++) letto(r[i].rawValue); }, function () {})
+          .then(function () { occupato = false; });
+      }
+      st.timer = setTimeout(passo, 90);
+    })();
+  }
+  function nativoAdatto() {
+    if (!('BarcodeDetector' in window) || !BarcodeDetector.getSupportedFormats) return Promise.resolve(false);
+    return BarcodeDetector.getSupportedFormats().then(function (f) { return f.indexOf('ean_13') >= 0; }, function () { return false; });
+  }
+  function caricaLibreria() {
+    if (window.Html5Qrcode) return Promise.resolve();
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script'); s.src = LIBRERIA;
+      s.onload = function () { if (window.Html5Qrcode) ok(); else no(new Error('lettore non caricato')); };
+      s.onerror = function () { no(new Error('lettore non scaricato: controlla la connessione')); };
+      document.head.appendChild(s);
+    });
+  }
+  function conLibreria(mio) {
+    st.motore = 'libreria';
+    return caricaLibreria().then(function () {
+      if (!st.avvio || mio !== giro) return;
+      var F = Html5QrcodeSupportedFormats, box = document.createElement('div');
+      box.id = 'sc-h5'; $('sc-video').appendChild(box);
+      var h = st.h5 = new Html5Qrcode('sc-h5', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A], verbose: false });
+      return h.start({ facingMode: 'environment' }, { fps: 10 }, letto, function () {}).then(function () {
+        if (mio !== giro || st.h5 !== h) { try { h.stop().then(function () { h.clear(); }, function () {}); } catch (e) {} return; }
+        st.video = $('sc-video').querySelector('video');
+      });
+    });
+  }
+  function conFlusso(mio) {
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+      .then(function (flusso) {
+        if (!st.avvio || mio !== giro) { flusso.getTracks().forEach(function (t) { t.stop(); }); return; }
+        var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.autoplay = true;
+        $('sc-video').appendChild(v);
+        st.flusso = flusso; st.video = v; st.traccia = flusso.getVideoTracks()[0];
+        v.srcObject = flusso;
+        try {
+          var cap = st.traccia.getCapabilities ? st.traccia.getCapabilities() : {};
+          st.luceC = !!cap.torch; $('sc-luce').hidden = !st.luceC;
+          if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) st.traccia.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+        } catch (e) {}
+        var p = v.play(); if (p && p.catch) p.catch(function () {});
+        st.acceso = true;
+        conNativo(v, mio);
+      });
+  }
+  function perche(e) {
+    var m = String(e && (e.name || e.message) || e);
+    return /NotAllowed|Permission|denied/i.test(m) ? 'Il permesso per la fotocamera è negato: consentilo nelle impostazioni del browser per questo sito, poi riprova.'
+      : /NotReadable|TrackStart|in use/i.test(m) ? 'La fotocamera è occupata da un’altra app: chiudila e riprova.'
+      : /NotFound|Overconstrained/i.test(m) ? 'Non trovo una fotocamera su questo dispositivo.'
+      : 'Non riesco ad aprire la fotocamera (' + String(e && (e.message || e.name) || e).slice(0, 90) + ').';
+  }
+  function avvia() {
+    if (st.acceso || st.avvio) return;
+    if (!possibile()) { st.errore = 'Questo browser non offre la fotocamera alle pagine.'; dico('errore', st.errore); return; }
+    var mio = ++giro;
+    st = nuovoStato(); st.avvio = true; $('sc-luce').hidden = true; $('sc-luce').className = '';
+    dico('apro', 'Apro la fotocamera…');
+    nativoAdatto().then(function (si) { return si ? conFlusso(mio) : conLibreria(mio); }).then(function () {
+      if (mio !== giro || !st.avvio) return;
+      st.avvio = false; st.acceso = true;
+      dico('aperta', '');
+    }, function (e) {
+      if (mio !== giro) return;
+      spegni(); st.errore = perche(e); dico('errore', st.errore);
+    });
+  }
+  function spegni() {
+    clearTimeout(st.timer);
+    if (st.flusso) st.flusso.getTracks().forEach(function (t) { t.stop(); });
+    if (st.h5) {
+      var h = st.h5, via = function () { try { h.clear(); } catch (e) {} var b = $('sc-h5'); if (b) b.remove(); };
+      try { h.stop().then(via, via); } catch (e) { via(); }
+    }
+    var vv = $('sc-video'); while (vv.firstChild && !st.h5) vv.removeChild(vv.firstChild);
+    var err = st.errore; st = nuovoStato(); st.errore = err;
+  }
+  function ferma() { giro++; spegni(); st.errore = ''; $('sc-msg').textContent = ''; $('sc-luce').hidden = true; }
+  function luce() {
+    if (!st.traccia || !st.luceC) return;
+    st.luceSu = !st.luceSu;
+    st.traccia.applyConstraints({ advanced: [{ torch: st.luceSu }] }).catch(function () { st.luceSu = false; $('sc-luce').className = ''; });
+    $('sc-luce').className = st.luceSu ? 'su' : '';
+    $('sc-luce').setAttribute('aria-pressed', st.luceSu ? 'true' : 'false');
+  }
+
+  $('sc-chiudi').addEventListener('click', function () {
+    // si chiude subito qui, e lo si dice all'app, che passa al suo elenco
+    voluto = { aperto: false, visibile: false, pausa: false }; applica();
+    manda({ noctua: 'scanner-chiuso' });
+  });
+  $('sc-luce').addEventListener('click', luce);
+  // pagina in secondo piano: la fotocamera si spegne; quando torna in vista si riaccende
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') { if (st.acceso || st.avvio) { giro++; spegni(); } }
+    else if (voluto.aperto) applica();
+  });
+  window.addEventListener('resize', function () { if (voluto.aperto) applica(); });
+  if (PROVA) window.__scanner = { letto: letto, stato: function () { return st; }, voluto: function () { return voluto; }, valido: valido };
+})();
+</script>
 </body>
 </html>

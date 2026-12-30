@@ -16,6 +16,15 @@
      Se l'accesso a Google è bloccato, nella pagina compare l'errore 401 di Google. */
   html, body { margin: 0; height: 100%; background: #F5EFE4; overscroll-behavior: none; } /* niente ricaricamento trascinando: lo gestisce Noctua */
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  /* Punto 164: la scritta sta DIETRO la cornice: si vede solo finché la cornice è vuota. */
+  #attesa { position: fixed; left: 0; right: 0; top: 46%; margin: 0; padding: 0 24px; text-align: center; color: #6B625A; font: 17px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; animation: appare .3s 1.2s both; }
+  @keyframes appare { from { opacity: 0; } to { opacity: 1; } }
+  #avviso { position: fixed; z-index: 9; left: 16px; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom)); max-width: 460px; margin: 0 auto; padding: 16px 18px; border-radius: 16px; background: #FFFDF8; color: #231E1A;
+    box-shadow: 0 6px 28px rgba(35,30,26,.22); font: 17px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  #avviso[hidden], #avviso button[hidden] { display: none; }
+  #avviso p { margin: 0 0 12px; }
+  #avviso button { min-height: 48px; margin: 0 8px 0 0; padding: 0 18px; border: 0; border-radius: 12px; background: #7E2A26; color: #FFFDF8; font: 600 16px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  #avviso #av-torna { background: transparent; color: #7E2A26; padding: 0 8px; }
   /* Lo scanner dal vivo (punto 114, 27 dic 2026). Dentro le app di Google la fotocamera dal vivo è bloccata: vive qui,
      in un riquadro sopra la cornice, nel posto che l'app lascia libero in cima alla sua pagina «Scanner».
      L'app dice quando aprirlo, dove e quanto è alto; questa pagina le manda i codici letti. Niente altro passa di qui. */
@@ -39,8 +48,10 @@
 </style>
 </head>
 <body>
-<iframe id="app" title="Noctua" allow="camera; clipboard-write"
-  src="https://script.google.com/macros/s/AKfycbwT4Wyvsj1_visZN33M9QVsubEJpfS87OWql8zguPuB8CyfqwJkGEeGNhgiGmgZz3uc/exec"></iframe>
+<p id="attesa" role="status">Un momento, apro la casa…</p>
+<template id="cornice"><iframe title="Noctua" allow="camera; clipboard-write"
+  src="https://script.google.com/macros/s/AKfycbwT4Wyvsj1_visZN33M9QVsubEJpfS87OWql8zguPuB8CyfqwJkGEeGNhgiGmgZz3uc/exec"></iframe></template>
+<div id="avviso" role="alert" hidden><p id="av-testo"></p><button id="av-riprova" type="button">Riprova</button><button id="av-torna" type="button">Torna alla tua casa</button></div>
 <div id="scanner" role="region" aria-label="Fotocamera per i codici a barre">
   <div id="sc-video"></div><div id="sc-mirino"></div>
   <button id="sc-chiudi" type="button" aria-label="Chiudi lo scanner">✕</button>
@@ -63,6 +74,56 @@
     return { acceso: false, avvio: false, flusso: null, traccia: null, video: null, h5: null, timer: 0, motore: '', errore: '',
       ultimo: '', ultimoT: 0, scarto: '', fermo: false, luceC: false, luceSu: false };
   }
+  /* Punto 164 (30 dic 2026): le case si aprono una al posto dell'altra, dentro questa pagina. La cornice si crea qui e ogni
+     volta è nuova: se il browser la rimettesse dalla sua memoria (tasto Indietro, app ripresa dopo un po') resterebbe vuota.
+     L'app dice «viva» appena parte; se tace si riapre da sola una volta, poi compare «Riprova». */
+  var CASE = { 'AKfycbxI94tc-mGXUMVLNDIOatcfVpNu5-QR1wuRW_cfMPNz-YSEKsLFOWt_B76KerCmXJAhRQ': 1, 'AKfycbwT4Wyvsj1_visZN33M9QVsubEJpfS87OWql8zguPuB8CyfqwJkGEeGNhgiGmgZz3uc': 1, 'AKfycbxyRnyCCr6la3lpfWEvVyZ1Z5TPTX-eDehclO6O-BaeXL_OR-NKBo6a8Jape0KT9Cne': 1 };
+  var MIA = $('cornice').content.querySelector('iframe').getAttribute('src'), CHIAVE_CASA = 'noctua-casa|' + location.pathname;
+  var cornice = null, aperta = MIA, nomeAperta = '', viva = false, risponde = false, ritentata = false, tVivo = 0, tPing = 0;
+  var ATTESA_VIVA = PROVA && window.__attesa || 20000, ATTESA_PING = PROVA && window.__ping || 10000;
+  function casaNota(u) { return u === MIA || (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) && CASE[u.split('/')[5]] === 1) || (PROVA && /^[\w-]+\.html$/.test(u)); }
+  function apriCasa(u, nome) {
+    voluto = { aperto: false, visibile: false, pausa: false }; applica(); zitta();
+    app = null; viva = false; risponde = false; aperta = u; nomeAperta = u === MIA ? '' : String(nome || '');
+    try { if (u === MIA) sessionStorage.removeItem(CHIAVE_CASA); else sessionStorage.setItem(CHIAVE_CASA, JSON.stringify([u, nomeAperta])); } catch (e) {}
+    $('attesa').textContent = nomeAperta ? 'Un momento, apro la casa di ' + nomeAperta + '…' : 'Un momento, apro la casa…';
+    $('avviso').hidden = true;
+    var n = $('cornice').content.querySelector('iframe').cloneNode(true);
+    n.id = 'app'; n.name = 'casa-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); n.setAttribute('src', u);   // nome sempre nuovo: il browser non la scambia per quella di prima
+    if (cornice) cornice.remove();
+    document.body.insertBefore(n, $('scanner')); cornice = n;
+    clearTimeout(tPing); aspettaViva();
+  }
+  function aspettaViva() {
+    clearTimeout(tVivo);
+    if (viva) return;
+    tVivo = setTimeout(function () {
+      if (viva || document.visibilityState === 'hidden') return;
+      if (!ritentata) { ritentata = true; apriCasa(aperta, nomeAperta); return; }
+      $('av-testo').textContent = navigator.onLine === false ? 'Non c’è rete.' : nomeAperta ? 'La casa di ' + nomeAperta + ' non risponde.' : 'Noctua non risponde.';
+      $('av-torna').hidden = !nomeAperta; $('avviso').hidden = false; $('attesa').textContent = '';
+    }, ATTESA_VIVA);
+  }
+  function eViva() { viva = true; ritentata = false; clearTimeout(tVivo); $('avviso').hidden = true; }
+  /** Al ritorno sulla pagina: l'app c'è ancora? Si chiede più volte; se in dieci secondi non risponde, si riapre. */
+  function ciSei() {
+    if (!viva) { aspettaViva(); return; }
+    if (!risponde || !app) return;
+    var fine = Date.now() + ATTESA_PING, sentita = app;
+    clearTimeout(tPing); risponde = false;
+    (function chiedi() {
+      if (risponde || app !== sentita) return;
+      if (document.visibilityState === 'hidden') { risponde = true; return; }   // via di nuovo: si richiede al prossimo ritorno
+      if (Date.now() >= fine) { apriCasa(aperta, nomeAperta); return; }
+      manda({ noctua: 'ci-sei' });
+      tPing = setTimeout(chiedi, ATTESA_PING / 5);
+    })();
+  }
+  $('av-riprova').addEventListener('click', function () { apriCasa(aperta, nomeAperta); });
+  $('av-torna').addEventListener('click', function () { ritentata = false; apriCasa(MIA, ''); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) ciSei(); });
+  window.addEventListener('online', function () { if (!viva && !$('avviso').hidden) apriCasa(aperta, nomeAperta); });
+
   function manda(m) { if (app) { try { app.postMessage(m, appOrigine); } catch (e) {} } }
   function possibile() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
 
@@ -70,12 +131,17 @@
     var d = e.data;
     if (!d || typeof d !== 'object' || typeof d.noctua !== 'string') return;
     if (!(ORIGINE_APP.test(e.origin) || (PROVA && e.origin === location.origin))) return;
+    var daCornice = !!cornice && (function () { try { for (var w = e.source, i = 0; w && i < 5; i++) { if (w === cornice.contentWindow) return true; if (w === w.parent) return false; w = w.parent; } } catch (x) {} return false; })();
+    if (!daCornice) return;   // un messaggio in ritardo della casa di prima
+    if (d.noctua === 'viva') { eViva(); if (!app) { app = e.source; appOrigine = e.origin; appSessione = d.s; } risponde = true; return; }
+    if (d.noctua === 'apri-casa') { if (e.source === app && casaNota(String(d.app || ''))) { ritentata = false; apriCasa(String(d.app), d.nome); } return; }
     if (d.noctua === 'pronta') {
+      eViva();
       // l'app si è (ri)caricata: uno scanner rimasto aperto da prima si chiude
       if (app && (e.source !== app || d.s !== appSessione)) { voluto = { aperto: false, visibile: false, pausa: false }; applica(); }
       app = e.source; appOrigine = e.origin; appSessione = d.s;
       zitta();   // un ascolto rimasto aperto da prima non ha più a chi parlare
-      manda({ noctua: 'casa', scanner: possibile(), voce: !!SR, v: 1 });
+      manda({ noctua: 'casa', scanner: possibile(), voce: !!SR, cambia: true, v: 2 });
       return;
     }
     if (e.source !== app) return;
@@ -279,10 +345,14 @@
   $('sc-luce').addEventListener('click', luce);
   // pagina in secondo piano: la fotocamera si spegne; quando torna in vista si riaccende
   document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'hidden') ciSei();
     if (document.visibilityState === 'hidden') { if (st.acceso || st.avvio) { giro++; spegni(); } if (voce) finito(voce.n); }
     else if (voluto.aperto) applica();
   });
   window.addEventListener('resize', function () { if (voluto.aperto) applica(); });
+  var ricordata = null;
+  try { ricordata = JSON.parse(sessionStorage.getItem(CHIAVE_CASA) || 'null'); } catch (e) {}
+  if (ricordata && casaNota(String(ricordata[0]))) apriCasa(String(ricordata[0]), ricordata[1]); else apriCasa(MIA, '');
   if (PROVA) window.__voce = function () { return voce; };
   if (PROVA) window.__scanner = { letto: letto, stato: function () { return st; }, voluto: function () { return voluto; }, valido: valido };
 })();
